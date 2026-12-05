@@ -5,37 +5,23 @@
     const b = f.querySelector('button'); if (b) setTimeout(() => { b.disabled = true; }, 0);
   }));
 
-  // ---------- answer form ----------
+  // ---------- answer: tap 1, 2, 3 or 4 ----------
   const form = document.querySelector('form[data-answer]');
   if (form) {
     const code = form.dataset.code;
-    const max = parseInt(form.dataset.max, 10);
-    const ta = form.querySelector('textarea');
-    const counter = form.querySelector('.counter');
     const err = form.querySelector('.error');
-    const btn = form.querySelector('button[type=submit]');
-    const len = s => Array.from(s).length; // same rule as the server (code points)
-    const draftKey = 'ecg-draft-' + code;
-    try { const d = sessionStorage.getItem(draftKey); if (d) ta.value = d; } catch (e) {}
-    const update = () => {
-      const n = len(ta.value.trim());
-      counter.querySelector('b').textContent = n;
-      counter.classList.toggle('over', n > max);
-      try { sessionStorage.setItem(draftKey, ta.value); } catch (e) {}
-    };
-    ta.addEventListener('input', update); update();
+    const btns = Array.from(form.querySelectorAll('[data-choice]'));
     const showErr = m => { err.textContent = m; err.hidden = !m; };
     let busy = false;
+    const setBusy = (on, chosen) => btns.forEach(b => { b.disabled = on; b.classList.toggle('picked', on && b === chosen); });
+    const done = () => location.replace('/q/' + code + '?done=1');
 
-    form.addEventListener('submit', async ev => {
-      ev.preventDefault();
-      if (busy) return;
-      const answer = ta.value.trim();
-      if (!answer) return showErr('Please type an answer.');
-      if (len(answer) > max) return showErr('Maximum ' + max + ' characters.');
-      if (!confirm('Submit this answer? You cannot change it afterwards.\n\n' + answer)) return;
-      busy = true; btn.disabled = true; btn.textContent = 'Submitting…'; showErr('');
-      const done = () => { try { sessionStorage.removeItem(draftKey); } catch (e) {} location.replace('/q/' + code + '?done=1'); };
+    form.addEventListener('click', async ev => {
+      const b = ev.target.closest('[data-choice]');
+      if (!b || busy) return;
+      const answer = b.dataset.choice;
+      if (!confirm('Submit answer ' + answer + '?\n\nYou cannot change it afterwards.')) return;
+      busy = true; setBusy(true, b); showErr('');
       try {
         const r = await fetch('/api/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, answer }), credentials: 'same-origin' });
         const j = await r.json().catch(() => ({}));
@@ -47,16 +33,16 @@
         try {
           const s = await fetch('/api/status/' + code, { credentials: 'same-origin' }).then(x => x.json());
           if (s.submitted) return done();
-          showErr('Connection problem — your answer was NOT saved. Check your signal and press Submit again.');
+          showErr('Connection problem — your answer was NOT saved. Check your signal and tap your answer again.');
         } catch (e2) {
-          showErr('No connection. Your answer is kept on this page — press Submit again when you have signal.');
+          showErr('No connection — your answer was NOT saved. Tap your answer again when you have signal.');
         }
       }
-      busy = false; btn.disabled = false; btn.textContent = 'Submit answer';
+      busy = false; setBusy(false);
     });
   }
 
-  // ---------- full-screen zoomable ECG ----------
+  // ---------- full-screen zoomable question image ----------
   const opener = document.querySelector('[data-zoom]');
   const viewer = document.querySelector('.viewer');
   if (opener && viewer) {

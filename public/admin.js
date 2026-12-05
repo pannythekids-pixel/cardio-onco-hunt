@@ -16,8 +16,8 @@
   }));
 
   // ---------- automatic resize ----------
-  // ECGs are shrunk in the browser before upload: longest side at most 2400 px, JPEG 85 %.
-  // At 2400 px a 10-second 12-lead has ~10 px per 1 mm box — sharp enough to zoom on a phone.
+  // Images are shrunk in the browser before upload: longest side at most 2400 px, JPEG 85 %
+  // (sharp enough to zoom into small text on a phone).
   // Smaller images are never enlarged; if resizing would not make the file smaller, the original is kept.
   const MAX_EDGE = 2400, QUALITY = 0.85, KEEP_BELOW = 900 * 1024;
   const kb = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
@@ -45,7 +45,7 @@
   }
   const toBase64 = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(blob); });
 
-  // ---------- ECG upload ----------
+  // ---------- image upload ----------
   $$('form[data-upload]').forEach(f => f.addEventListener('submit', async ev => {
     ev.preventDefault();
     const file = f.querySelector('input[type=file]').files[0];
@@ -55,30 +55,9 @@
     const { blob, note } = await shrinkImage(file);
     if (blob.size > 10 * 1024 * 1024) { btn.disabled = false; btn.textContent = 'Upload a file instead'; return alert('Image is still larger than 10 MB after resizing.'); }
     const j = await post('/admin/questions/' + f.dataset.upload + '/upload', { data: await toBase64(blob), name: file.name });
-    if (j.ok) location.href = location.pathname + '?msg=' + encodeURIComponent(('New ECG image saved. ' + note).trim());
+    if (j.ok) location.href = location.pathname + '?msg=' + encodeURIComponent(('New image saved. ' + note).trim());
     else { alert(j.error); btn.disabled = false; btn.textContent = 'Upload a file instead'; }
   }));
-
-  // ---------- try the auto-grading rules on a sample answer ----------
-  $$('[data-rules-try]').forEach(inp => {
-    const id = inp.dataset.rulesTry;
-    const rules = $('textarea[data-rules="' + id + '"]');
-    const out = inp.parentElement.querySelector('[data-rules-result]');
-    const LABEL = { correct: '✓ 1 point', incorrect: '✗ 0 points', review: '? left for a judge', none: '', error: '⚠ rule problem' };
-    let timer;
-    const check = () => {
-      clearTimeout(timer);
-      if (!inp.value.trim()) { out.textContent = ''; out.className = 'small'; return; }
-      timer = setTimeout(async () => {
-        const j = await post('/admin/questions/' + id + '/test-rules', { rules: rules.value, answer: inp.value });
-        if (!j.ok) return;
-        out.className = 'small rules-' + j.result;
-        out.textContent = (LABEL[j.result] ? LABEL[j.result] + ' — ' : '') + j.note;
-      }, 250);
-    };
-    inp.addEventListener('input', check);
-    rules.addEventListener('input', check);
-  });
 
   // ---------- import a question set (.json) ----------
   $$('form[data-import-questions]').forEach(f => f.addEventListener('submit', async ev => {
@@ -87,14 +66,14 @@
     if (!file) return;
     let data;
     try { data = JSON.parse(await file.text()); } catch (e) { return alert('This file is not a valid question set (.json).'); }
-    if (!confirm('Replace ALL questions and ECG images on this server with the ones in "' + file.name + '"?')) return;
+    if (!confirm('Replace ALL questions and images of this set with the ones in "' + file.name + '"?')) return;
     const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Importing…';
     const j = await post('/admin/questions/import', { data });
-    if (j.ok) location.href = '/admin/questions?msg=' + encodeURIComponent('Imported ' + j.questions + ' questions with ' + j.images + ' ECG images.');
+    if (j.ok) location.href = '/admin/questions?msg=' + encodeURIComponent('Imported ' + j.questions + ' questions with ' + j.images + ' images.');
     else { alert(j.error); btn.disabled = false; btn.textContent = 'Import and replace all questions'; }
   }));
 
-  // ---------- paste (⌘V) or drag & drop an ECG image ----------
+  // ---------- paste (⌘V) or drag & drop a question image ----------
   const drop = $('[data-drop]');
   if (drop) {
     const id = drop.dataset.drop;
@@ -105,22 +84,15 @@
       if (busy) return;
       if (!/^image\/(png|jpe?g|webp)$/.test(blob.type)) return setState('bad', 'That is not a PNG/JPG image — try Copy Image again');
       if (blob.size > 40 * 1024 * 1024) return setState('bad', 'Image is larger than 40 MB');
-      busy = true; setState('busy', 'Resizing & saving ECG…');
+      busy = true; setState('busy', 'Resizing & saving image…');
       const small = await shrinkImage(blob);
       if (small.blob.size > 10 * 1024 * 1024) { busy = false; return setState('bad', 'Image is still larger than 10 MB after resizing'); }
       const j = await post('/admin/questions/' + id + '/upload', { data: await toBase64(small.blob), name: 'pasted-' + (blob.name || 'image') });
       busy = false;
-      if (j.ok) location.href = location.pathname + '?msg=' + encodeURIComponent(('New ECG image saved. ' + small.note).trim());
+      if (j.ok) location.href = location.pathname + '?msg=' + encodeURIComponent(('New image saved. ' + small.note).trim());
       else setState('bad', j.error || 'Could not save the image');
     };
-    const tryUrl = async url => {
-      if (busy || !/^https?:\/\//.test(url)) return setState('bad', 'Nothing to paste — right-click the ECG and choose "Copy Image" (not "Copy Image Address")');
-      busy = true; setState('busy', 'Downloading…');
-      const j = await post('/admin/questions/' + id + '/pick', { url, referer: url });
-      busy = false;
-      if (j.ok) location.href = location.pathname + '?msg=' + encodeURIComponent('New ECG image saved.');
-      else setState('bad', 'That site blocks downloads by link. Right-click the ECG → "Copy Image", then ⌘ V here.');
-    };
+    const tryUrl = () => setState('bad', 'Nothing to paste — copy the image itself (e.g. right-click → "Copy Image", or copy the slide as an image), then ⌘ V here.');
     document.addEventListener('paste', ev => {
       const t = ev.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') && t.type !== 'file') return; // normal text paste
@@ -141,30 +113,6 @@
     // Stop the browser from opening an image dropped outside the box
     ['dragover', 'drop'].forEach(e => window.addEventListener(e, ev => { if (!drop.contains(ev.target)) ev.preventDefault(); }));
   }
-
-  // ---------- find images on a web page & pick one ----------
-  $$('form[data-find]').forEach(f => f.addEventListener('submit', async ev => {
-    ev.preventDefault();
-    const id = f.dataset.find;
-    const url = f.querySelector('input[name=url]').value.trim();
-    const box = $('[data-pick="' + id + '"]');
-    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Looking…';
-    const j = await post('/admin/questions/' + id + '/find', { url });
-    btn.disabled = false; btn.textContent = 'Find images on this page';
-    box.hidden = false;
-    if (!j.ok) { box.innerHTML = '<p class="error">' + esc(j.error) + '</p>'; return; }
-    if (!j.images.length) { box.innerHTML = '<p class="muted">No images found on that page.</p>'; return; }
-    box.innerHTML = '<p class="small muted" style="grid-column:1/-1">Click the ECG to use (' + j.images.length + ' found):</p>' +
-      j.images.map(im => '<button type="button" data-url="' + esc(im.url) + '"><img src="' + esc(im.url) + '" alt="" loading="lazy" referrerpolicy="no-referrer"><span>' + esc(im.label || im.url.split('/').pop()) + '</span></button>').join('');
-    box.onclick = async e => {
-      const b = e.target.closest('button[data-url]'); if (!b) return;
-      if (!confirm('Use this image for ECG ' + id.padStart(2, '0') + '?')) return;
-      box.style.opacity = .5;
-      const r = await post('/admin/questions/' + id + '/pick', { url: b.dataset.url, referer: url });
-      if (r.ok) location.href = location.pathname + '?msg=' + encodeURIComponent('New ECG image saved.');
-      else { box.style.opacity = 1; alert(r.error); }
-    };
-  }));
 
   // ---------- participant import (Excel/CSV parsed in the browser) ----------
   const imp = $('[data-import]');
@@ -233,7 +181,7 @@
       x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
       x.textAlign = 'center';
       x.fillStyle = '#b4232c'; x.font = '700 40px -apple-system, Segoe UI, sans-serif';
-      x.fillText('SIRIRAJ CARDIOLOGY ESSENTIALS 2026', W / 2, 200);
+      x.fillText((sheet.dataset.qrEvent || '').toUpperCase(), W / 2, 200);
       x.fillStyle = '#1d3c6e'; x.font = '800 150px -apple-system, Segoe UI, sans-serif';
       x.fillText(card.dataset.qrTitle, W / 2, 400);
       x.imageSmoothingEnabled = false;
@@ -241,7 +189,7 @@
       x.fillStyle = '#1b2633'; x.font = '600 52px -apple-system, Segoe UI, sans-serif';
       x.fillText('Scan with your phone camera', W / 2, 1440);
       x.fillStyle = '#5b6878'; x.font = '400 34px -apple-system, Segoe UI, sans-serif';
-      x.fillText('ECG QR Hunt · ' + (card.dataset.qrSet || ''), W / 2, 1510);
+      x.fillText((sheet.dataset.qrApp || 'QR Hunt') + ' · ' + (card.dataset.qrSet || ''), W / 2, 1510);
       const a = document.createElement('a');
       a.download = 'qr-' + ((card.dataset.qrSet || '') + '-' + card.dataset.qrTitle).toLowerCase().replace(/[^a-z0-9ก-๙]+/g, '-').replace(/^-|-$/g, '') + '.png';
       a.href = cv.toDataURL('image/png'); a.click();

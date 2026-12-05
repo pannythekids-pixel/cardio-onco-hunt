@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 
 const PORT = 3999;
 const BASE = `http://127.0.0.1:${PORT}`;
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecg-hunt-test-'));
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coh-test-'));
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
 
 class Browser {
@@ -70,40 +70,45 @@ async function main() {
     ] });
     assert.equal(r.json.report.added, 3); assert.equal(r.json.report.skipped.length, 2);
 
-    t('question text + ECG upload');
-    r = await admin.json('/admin/questions/1/upload', { data: PNG.toString('base64'), name: 'ecg.png' });
+    t('demo set seeded: 12 questions with images and correct answers');
+    r = await admin.get('/admin/questions?set=1'); assert.match(r.text, /Questions · Set 1 – Rehearsal \(demo\) <span class="muted">\(12\)/);
+    assert.equal((r.text.match(/Correct: <b>/g) || []).length, 12);
+
+    t('question image upload');
+    r = await admin.json('/admin/questions/1/upload', { data: PNG.toString('base64'), name: 'q.png' });
     assert.ok(r.json.ok, r.text);
     r = await admin.json('/admin/questions/2/upload', { data: Buffer.from('not an image').toString('base64') });
     assert.equal(r.json.ok, false);
-    r = await admin.get('/admin/questions/1'); assert.match(r.text, /Version 1/);
-    t('remove an ECG image');
+    r = await admin.get('/admin/questions/1'); assert.match(r.text, /Version 2/);
+    t('remove an image');
     assert.ok((await admin.json('/admin/questions/2/upload', { data: PNG.toString('base64') })).json.ok);
     r = await admin.get('/admin/questions/2'); assert.match(r.text, /Remove image/);
     r = await admin.form('/admin/questions/2/remove-image', {}); assert.match(decodeURIComponent(r.location), /Image removed/);
-    r = await admin.get('/admin/questions/2'); assert.match(r.text, /No ECG image yet/);
+    r = await admin.get('/admin/questions/2'); assert.match(r.text, /No image yet/);
 
     t('QR links use secret codes; numbers are not guessable');
     r = await admin.get('/admin/qr');
     const Q = [null, ...[...r.text.matchAll(/data-qr-path="\/q\/([a-z0-9]{10})"/g)].map(x => x[1])];
-    assert.equal(Q.length, 16, 'one secret code per question');
+    assert.equal(Q.length, 13, 'one secret code per question');
     assert.equal((await new Browser().get('/q/01')).status, 404, 'number links must not work for players');
     assert.equal((await new Browser().get('/q/2')).status, 404);
     assert.equal((await admin.get('/q/01')).location, `/q/${Q[1]}`, 'staff preview by number still works');
     assert.equal((await new Browser().get('/q/zzzzzzzzzz')).status, 404);
 
-    t('unknown phone is refused; registration works and returns to the scanned ECG');
+    t('unknown phone is refused; registration works and returns to the scanned question');
     const alice = new Browser();
     r = await alice.get(`/q/${Q[1]}`); assert.equal(r.location, `/register?next=/q/${Q[1]}`);
     r = await alice.form('/register', { phone: '0800000000', next: `/q/${Q[1]}` }); assert.equal(r.status, 400);
     r = await alice.form('/register', { phone: '0812345678', next: `/q/${Q[1]}` }); assert.equal(r.status, 200);
     assert.match(r.text, /recovery code/i); assert.ok(r.text.includes(`href="/q/${Q[1]}"`));
     const code = /class="big-code"[^>]*>(\d{3}) (\d{3})</.exec(r.text).slice(1).join('');
-    r = await alice.get(`/q/${Q[1]}`); assert.match(r.text, /What is the rhythm diagnosis/);
-    r = await alice.get(`/ecg/${Q[1]}`); assert.equal(r.status, 200);
-    assert.equal((await alice.get('/ecg/1')).status, 404, 'players cannot fetch images by number');
-    assert.equal((await new Browser().get(`/ecg/${Q[1]}`)).status, 401, 'images need a session');
+    r = await alice.get(`/q/${Q[1]}`); assert.match(r.text, /Tap your answer/);
+    assert.equal((r.text.match(/data-choice="[1-4]"/g) || []).length, 4, 'four answer buttons');
+    r = await alice.get(`/img/${Q[1]}`); assert.equal(r.status, 200);
+    assert.equal((await alice.get('/img/1')).status, 404, 'players cannot fetch images by number');
+    assert.equal((await new Browser().get(`/img/${Q[1]}`)).status, 401, 'images need a session');
     r = await alice.get(`/q/${Q[2]}`); assert.match(r.text, /Not ready yet/);
-    r = await alice.get('/q/16'); assert.equal(r.status, 404);
+    r = await alice.get('/q/13'); assert.equal(r.status, 404);
     r = await alice.get('/q/1'); assert.equal(r.status, 404, 'signed-in players still cannot use number links');
 
     t('cancelled registration cannot sign in');
@@ -111,14 +116,16 @@ async function main() {
 
     t('answer validation, submit once, duplicate blocked');
     r = await alice.json('/api/answer', { code: Q[1], answer: '   ' }); assert.equal(r.status, 400);
-    r = await alice.json('/api/answer', { code: Q[1], answer: 'ก'.repeat(257) }); assert.equal(r.status, 400);
-    r = await alice.json('/api/answer', { code: Q[2], answer: 'x' }); assert.equal(r.status, 400, 'no image => not answerable');
-    r = await alice.json('/api/answer', { qid: 1, answer: 'guess by number' }); assert.equal(r.status, 400, 'number-based answers are rejected');
-    r = await alice.json('/api/answer', { code: Q[1], answer: 'Atrial  Flutter 2:1.' }); assert.equal(r.json.ok, true); assert.ok(!r.json.already);
-    r = await alice.json('/api/answer', { code: Q[1], answer: 'changed my mind' }); assert.equal(r.json.already, true);
+    for (const bad of ['0', '5', '12', 'a', '2.', '1,2', ' ']) {
+      r = await alice.json('/api/answer', { code: Q[1], answer: bad }); assert.equal(r.status, 400, `answer "${bad}" must be rejected`);
+    }
+    r = await alice.json('/api/answer', { code: Q[2], answer: '1' }); assert.equal(r.status, 400, 'no image => not answerable');
+    r = await alice.json('/api/answer', { qid: 1, answer: '1' }); assert.equal(r.status, 400, 'number-based answers are rejected');
+    r = await alice.json('/api/answer', { code: Q[1], answer: ' 2 ' }); assert.equal(r.json.ok, true); assert.ok(!r.json.already);
+    r = await alice.json('/api/answer', { code: Q[1], answer: '3' }); assert.equal(r.json.already, true);
     r = await alice.get(`/api/status/${Q[1]}`); assert.equal(r.json.submitted, true);
     r = await alice.get(`/q/${Q[1]}`); assert.match(r.text, /Already submitted/);
-    r = await alice.get('/'); assert.match(r.text, /1 <span class="of">\/ 15/);
+    r = await alice.get('/'); assert.match(r.text, /1 <span class="of">\/ 12/);
 
     t('second browser is blocked; recovery code moves the account');
     const phone2 = new Browser();
@@ -131,9 +138,11 @@ async function main() {
     t('second player, grouping, grading, audit');
     const bob = new Browser();
     await bob.form('/register', { phone: '0812345679', next: '/' });
-    r = await bob.json('/api/answer', { code: Q[1], answer: 'atrial flutter 2:1' }); assert.ok(r.json.ok);
-    r = await admin.get('/admin/grading/1'); assert.match(r.text, /2 answers in 1 group/);
+    r = await bob.json('/api/answer', { code: Q[1], answer: '2' }); assert.ok(r.json.ok);
+    r = await admin.get('/admin/grading/1?show=all'); assert.match(r.text, /2 answers in 1 group/);
+    assert.match(r.text, /correct \(1\)<\/span> <span class="tag auto">auto/, 'demo key 2 → auto-graded correct');
     const norm = /name="norm" value="([^"]*)"/.exec(r.text)[1];
+    assert.equal(norm, '2');
     r = await admin.form('/admin/grading/1/group', { norm: norm.replace(/&amp;/g, '&'), grade: 'correct', back: '/admin/grading/1' });
     assert.match(decodeURIComponent(r.location), /2 answer\(s\) marked correct/);
     r = await admin.get('/admin/grading/1?show=all'); assert.match(r.text, /history \(1\)/);
@@ -154,8 +163,8 @@ async function main() {
     assert.ok((await admin.json('/admin/questions/4/upload', { data: PNG.toString('base64') })).json.ok);
     r = await admin.get('/admin/qr?set=1');
     const Qh = [null, ...[...r.text.matchAll(/data-qr-path="\/q\/([a-z0-9]{10})"/g)].map(x => x[1])];
-    r = await phone2.json('/api/answer', { code: Qh[4], answer: 'partly right' }); assert.ok(r.json.ok, r.text);
-    r = await admin.get('/admin/grading/4');
+    r = await phone2.json('/api/answer', { code: Qh[4], answer: '1' }); assert.ok(r.json.ok, r.text);
+    r = await admin.get('/admin/grading/4?show=all');
     const normH = /name="norm" value="([^"]*)"/.exec(r.text)[1];
     assert.match(r.text, /½ Half/);
     r = await admin.form('/admin/grading/4/group', { norm: normH.replace(/&amp;/g, '&'), grade: 'partial', back: '/admin/grading/4' });
@@ -170,28 +179,28 @@ async function main() {
     r = await admin.get('/admin/export/results.csv?set=1'); assert.match(r.text, /2,A001,Alice,0812345678,0\.5,0,1,/);
     assert.match(r.text, /Prize 2/);
     r = await admin.get('/admin/results?set=1'); assert.match(r.text, /🏆 Prize 1/); assert.match(r.text, /🏆 Prize 2/);
-    r = await admin.get('/admin/export/answers.csv?set=1'); assert.match(r.text, /partly right,1,.*,partial,0\.5,admin@test\.org/);
+    r = await admin.get('/admin/export/answers.csv?set=1'); assert.match(r.text, /,04,A001,Alice,1,2,.*,partial,0\.5,admin@test\.org/);
 
-    t('ECG lock while open');
+    t('image lock while open');
     r = await admin.json('/admin/questions/1/upload', { data: PNG.toString('base64') });
     assert.equal(r.status, 409);
 
     t('deadline enforced on the server');
-    r = await admin.json('/admin/questions/3/upload', { data: PNG.toString('base64') }); assert.ok(r.json.ok, 'unanswered ECG can still be replaced');
+    r = await admin.json('/admin/questions/3/upload', { data: PNG.toString('base64') }); assert.ok(r.json.ok, 'unanswered question image can still be replaced');
     r = await admin.form('/admin/settings', { open_at: '', close_at: '2099-01-01T12:00', mode: 'force_closed', base_url: '' });
-    r = await bob.json('/api/answer', { code: Q[3], answer: 'x' }); assert.equal(r.status, 409);
+    r = await bob.json('/api/answer', { code: Q[3], answer: '1' }); assert.equal(r.status, 409);
     r = await bob.get(`/q/${Q[1]}`); assert.match(r.text, /Already submitted/);
 
     t('ranking + finalize');
     r = await admin.get('/admin/results'); assert.match(r.text, /Finalize results/);
     r = await admin.form('/admin/results/finalize', {}); assert.match(decodeURIComponent(r.location), /finalized/);
     r = await admin.get('/admin/export/results.csv'); assert.match(r.text, /rank,participant_id/); assert.match(r.text, /A00[12]/);
-    r = await admin.get('/admin/export/answers.csv'); assert.match(r.text, /Atrial  Flutter 2:1\./);
+    r = await admin.get('/admin/export/answers.csv'); assert.match(r.text, /,01,A001,Alice,2,2,/);
 
     t('export question set');
     r = await admin.get('/admin/export/questions.json');
     const set = JSON.parse(r.text);
-    assert.equal(set.questions.length, 15); assert.ok(set.questions[0].image_base64);
+    assert.equal(set.questions.length, 12); assert.ok(set.questions[0].image_base64); assert.equal(set.questions[0].correct_choices, '2');
     globalThis.__SET = set;
 
     t('reset after testing');
@@ -200,17 +209,17 @@ async function main() {
 
     t('import refused while answers exist, accepted after reset');
     r = await admin.json('/admin/questions/import', { data: globalThis.__SET });
-    assert.equal(r.json.ok, true, r.text); assert.equal(r.json.images, 3);
+    assert.equal(r.json.ok, true, r.text); assert.equal(r.json.images, 11);
 
     // ===================================================== ECG sets
-    t('sets: create Set 2 (3 ECGs) — not live yet');
+    t('sets: create Set 2 (3 questions) — not live yet');
     r = await admin.form('/admin/sets/add', { name: 'Set 2 – Rehearsal', count: '3' });
     assert.match(r.location, /^\/admin\/questions\?set=2&msg=/);
     r = await admin.get('/admin/settings?set=2');
     const close2 = /name="close_at" value="([^"]+)"/.exec(r.text)[1];
     assert.ok(Date.parse(close2 + ':00+07:00') > Date.now() + 29 * 86400e3, 'new set closes ~30 days from now');
     r = await admin.get('/admin/questions?set=2');
-    assert.match(r.text, /Questions · Set 2 – Rehearsal <span class="muted">\(3 ECGs\)/);
+    assert.match(r.text, /Questions · Set 2 – Rehearsal <span class="muted">\(3\)/);
     const s2ids = [...new Set([...r.text.matchAll(/href="\/admin\/questions\/(\d+)"/g)].map(x => +x[1]))];
     assert.equal(s2ids.length, 3);
     for (const id of s2ids) assert.ok((await admin.json(`/admin/questions/${id}/upload`, { data: PNG.toString('base64') })).json.ok);
@@ -236,46 +245,46 @@ async function main() {
     t('sets: make Set 2 live — Set 1 QR stops, players sign in to Set 2');
     const carol = new Browser();
     await carol.form('/register', { phone: '0812345679', next: '/' }); // Bob's phone, Set 1 session
-    assert.match((await carol.get('/')).text, /<span class="of">\/ 15/);
+    assert.match((await carol.get('/')).text, /<span class="of">\/ 12/);
     r = await admin.form('/admin/sets/2/activate', {}); assert.match(decodeURIComponent(r.location), /now live/);
     r = await carol.get(`/q/${Q[1]}`); assert.equal(r.status, 404); assert.match(r.text, /not in use/);
     r = await carol.get('/'); assert.match(r.text, /Sign in with your phone/, 'Set 1 sign-in does not count for Set 2');
-    assert.match(r.text, /Find 3 ECGs/);
+    assert.match(r.text, /Find 3 questions/);
     r = await carol.form('/register', { phone: '0812345679', next: '/' }); assert.match(r.text, /not in the registration list/, 'Bob is not on the Set 2 list');
     const ali = new Browser();
     r = await ali.form('/register', { phone: '081-234-5678', next: `/q/${Q2[1]}` }); assert.equal(r.status, 200);
     r = await ali.get('/'); assert.match(r.text, /0 <span class="of">\/ 3<\/span>/);
-    r = await ali.get(`/q/${Q2[2]}`); assert.match(r.text, /ECG 02 of 3/);
-    r = await ali.json('/api/answer', { code: Q2[1], answer: 'set two answer' }); assert.ok(r.json.ok, r.text);
-    r = await ali.json('/api/answer', { code: Q[3], answer: 'set one answer' }); assert.equal(r.status, 400, 'cannot answer Set 1 while Set 2 is live');
-    assert.equal((await ali.get(`/ecg/${Q[1]}`)).status, 404, 'cannot load Set 1 images');
-    assert.equal((await ali.get(`/ecg/${Q2[1]}`)).status, 200);
+    r = await ali.get(`/q/${Q2[2]}`); assert.match(r.text, /Question 02 of 3/);
+    r = await ali.json('/api/answer', { code: Q2[1], answer: '4' }); assert.ok(r.json.ok, r.text);
+    r = await ali.json('/api/answer', { code: Q[3], answer: '1' }); assert.equal(r.status, 400, 'cannot answer Set 1 while Set 2 is live');
+    assert.equal((await ali.get(`/img/${Q[1]}`)).status, 404, 'cannot load Set 1 images');
+    assert.equal((await ali.get(`/img/${Q2[1]}`)).status, 200);
 
     t('sets: grading, results and timing are per set');
     r = await admin.get('/admin/grading?set=2'); assert.match(r.text, /Grading · Set 2/); assert.match(r.text, /1 answer\(s\) still ungraded/);
     r = await admin.get('/admin/results?set=1'); assert.match(r.text, /Results · Set 1/);
-    r = await admin.get('/admin/export/answers.csv?set=2'); assert.match(r.text, /set two answer/); assert.doesNotMatch(r.text, /Atrial/);
+    r = await admin.get('/admin/export/answers.csv?set=2'); assert.match(r.text, /Set 2 – Rehearsal,01,A001,Alice,4,/); assert.doesNotMatch(r.text, /Set 1/);
     r = await admin.form('/admin/settings?set=2', { open_at: '', close_at: '2099-01-05T17:00', mode: 'force_closed', base_url: '' });
-    r = await ali.json('/api/answer', { code: Q2[2], answer: 'late' }); assert.equal(r.status, 409, 'Set 2 closed');
+    r = await ali.json('/api/answer', { code: Q2[2], answer: '1' }); assert.equal(r.status, 409, 'Set 2 closed');
     r = await admin.form('/admin/settings?set=2', { open_at: '', close_at: '2099-01-05T17:00', mode: 'auto', base_url: '' });
     r = await admin.get('/admin/settings?set=1'); assert.match(r.text, /value="2099-01-01T12:00"/, 'Set 1 timing untouched');
 
-    t('sets: resize — only unanswered ECGs at the end can be removed');
-    r = await admin.form('/admin/sets/2', { name: 'Set 2 – Rehearsal', count: '2' }); assert.match(decodeURIComponent(r.location), /2 ECGs/);
+    t('sets: resize — only unanswered questions at the end can be removed');
+    r = await admin.form('/admin/sets/2', { name: 'Set 2 – Rehearsal', count: '2' }); assert.match(decodeURIComponent(r.location), /2 questions/);
     r = await admin.form('/admin/sets/2', { name: 'Set 2 – Rehearsal', count: '0' }); assert.match(decodeURIComponent(r.location), /between 1 and 60/);
-    r = await ali.json('/api/answer', { code: Q2[2], answer: 'second' }); assert.ok(r.json.ok, r.status + ' ' + r.text);
+    r = await ali.json('/api/answer', { code: Q2[2], answer: '2' }); assert.ok(r.json.ok, r.status + ' ' + r.text);
     r = await admin.form('/admin/sets/2', { name: 'Set 2 – Rehearsal', count: '1' });
-    assert.match(decodeURIComponent(r.location), /err=ECG 02 already have answers/, 'answered ECG cannot be removed');
+    assert.match(decodeURIComponent(r.location), /err=Question 02 already have answers/, 'answered question cannot be removed');
     r = await admin.form('/admin/sets/2', { name: 'Set 2 – Rehearsal', count: '4' });
-    r = await admin.get('/admin/questions?set=2'); assert.match(r.text, /\(4 ECGs\)/);
+    r = await admin.get('/admin/questions?set=2'); assert.match(r.text, /<span class="muted">\(4\)/);
     r = await ali.get("/"); assert.match(r.text, /2 <span class="of">\/ 4<\/span>/);
 
     t('sets: copy a set via export/import; delete rules');
     r = await admin.get('/admin/export/questions.json?set=2'); const set2 = JSON.parse(r.text);
-    assert.equal(set2.version, 2); assert.equal(set2.questions.length, 4);
+    assert.equal(set2.app, 'cardio-onco-qr-hunt'); assert.equal(set2.questions.length, 4);
     r = await admin.form('/admin/sets/add', { name: 'Set 3 – Real', count: '15' });
     r = await admin.json('/admin/questions/import?set=3', { data: set2 }); assert.ok(r.json.ok, r.text); assert.equal(r.json.questions, 4);
-    r = await admin.get('/admin/questions?set=3'); assert.match(r.text, /\(4 ECGs\)/);
+    r = await admin.get('/admin/questions?set=3'); assert.match(r.text, /<span class="muted">\(4\)/);
     r = await admin.json('/admin/questions/import?set=2', { data: set2 }); assert.equal(r.status, 409, 'Set 2 has answers');
     r = await admin.form('/admin/sets/2/delete', {}); assert.match(decodeURIComponent(r.location), /live set cannot be deleted/);
     r = await admin.form('/admin/sets/3/delete', {}); assert.match(decodeURIComponent(r.location), /Set 3 – Real deleted/);
@@ -283,55 +292,66 @@ async function main() {
     t('sets: switch back to Set 1 — its answers and QR codes still work');
     r = await admin.form('/admin/sets/1/activate', {});
     r = await new Browser().get(`/q/${Q[1]}`); assert.equal(r.location, `/register?next=/q/${Q[1]}`);
-    r = await admin.get('/admin/grading?set=1'); assert.doesNotMatch(r.text, /set two answer/);
+    r = await admin.get('/admin/grading?set=1'); assert.match(r.text, /Grading · Set 1/);
     r = await new Browser().get(`/q/${Q2[1]}`); assert.match(r.text, /not in use/);
 
-    // ===================================================== auto-grading
-    t('auto-grading: rules saved, answers graded on submit');
+    // ===================================================== multiple-choice auto-grading
+    t('auto-grading: correct choice saved, answers graded on submit');
     r = await admin.form('/admin/settings?set=1', { open_at: '', close_at: '2099-01-05T17:00', mode: 'auto', base_url: '' });
-    assert.ok((await admin.json('/admin/questions/5/upload', { data: PNG.toString('base64') })).json.ok);
-    const RULES = 'must: VT | ventricular tachycardia\nmust: negative concordance\nnever: SVT';
-    r = await admin.form('/admin/questions/5', { topic: 'VT', question_text: 'Q?', answer_key: 'VT, negative concordance [ARVC]', auto_rules: RULES, source_url: '', credit: '' });
-    assert.match(decodeURIComponent(r.location), /msg=Saved\./);
-    r = await admin.get('/admin/questions/5'); assert.ok(r.text.includes('must: VT | ventricular tachycardia'), 'rules shown in editor');
-    r = await admin.form('/admin/questions/5', { topic: 'VT', question_text: 'Q?', answer_key: 'x', auto_rules: 'VT only', source_url: '', credit: '' });
-    assert.match(decodeURIComponent(r.location), /err=Saved\. The auto-grading rules have a problem/);
-    r = await admin.form('/admin/questions/5', { topic: 'VT', question_text: 'Q?', answer_key: 'VT, negative concordance [ARVC]', auto_rules: RULES, source_url: '', credit: '' });
-    r = await admin.json('/admin/questions/5/test-rules', { rules: RULES, answer: 'NSVT, negative concordance' }); assert.equal(r.json.result, 'review');
+    r = await admin.form('/admin/questions/5', { topic: 'T5', question_text: '', answer_key: 'why', credit: '', correct_3: '1' });
+    assert.match(decodeURIComponent(r.location), /msg=Saved\. Correct answer: 3\./);
+    r = await admin.get('/admin/questions/5'); assert.match(r.text, /name="correct_3" value="1" checked/); assert.doesNotMatch(r.text, /name="correct_2" value="1" checked/);
     r = await admin.get('/admin/qr?set=1');
     const QA = [null, ...[...r.text.matchAll(/data-qr-path="\/q\/([a-z0-9]{10})"/g)].map(x => x[1])];
-    const players = [['0899999996', 'Ventricular tachycardia, negative concordance'], ['0899999997', 'SVT with aberrancy'], ['0899999998', 'VT']];
+    const players = [['0899999996', '3'], ['0899999997', '1'], ['0899999998', '2']];
     r = await admin.json('/admin/participants/import?set=1', { rows: [{ code: 'A007', name: 'Eve', phone: '0899999996' }, { code: 'A008', name: 'Fay', phone: '0899999997' }, { code: 'A009', name: 'Dan', phone: '0899999998' }] });
     assert.equal(r.json.report.added, 3, JSON.stringify(r.json));
-    const pb = [];
     for (const [ph, ans] of players) {
-      const b = new Browser(); pb.push(b);
+      const b = new Browser();
       r = await b.form('/register', { phone: ph, next: '/' }); assert.equal(r.status, 200, ph);
       r = await b.json('/api/answer', { code: QA[5], answer: ans }); assert.ok(r.json.ok, r.text);
     }
     r = await admin.get('/admin/grading/5?show=all');
-    assert.match(r.text, /<div class="key mono">must: VT/, 'rules shown to judges');
-    assert.match(r.text, /correct \(1\)<\/span> <span class="tag auto">auto/);
-    assert.match(r.text, /incorrect \(0\)<\/span> <span class="tag auto">auto/);
-    assert.match(r.text, /needs review: missing “negative concordance”/);
-    r = await admin.get('/admin/grading?set=1'); assert.match(r.text, /1 · 1 review|1 review/);
+    assert.match(r.text, /<h3>Correct answer<\/h3>\s*<div class="key"><b>3<\/b>/, 'correct answer shown to judges');
+    assert.match(r.text, /Choice 1[\s\S]*Choice 2[\s\S]*Choice 3/, 'groups in choice order');
+    assert.equal((r.text.match(/correct \(1\)<\/span> <span class="tag auto">auto/g) || []).length, 1);
+    assert.equal((r.text.match(/incorrect \(0\)<\/span> <span class="tag auto">auto/g) || []).length, 2);
+    r = await admin.get('/admin/grading?set=1'); assert.match(r.text, /0 answer\(s\) still ungraded/);
 
-    t('auto-grading: judge grades are never overwritten; re-run applies new rules');
+    t('auto-grading: changing the key re-grades; judge grades are kept');
     r = await admin.get('/admin/grading/5?show=all');
-    // judge marks the "VT" answer correct by hand
     const dan = /A009[\s\S]*?name="sid" value="(\d+)"/.exec(r.text)[1];
     r = await admin.form('/admin/grading/5/one', { sid: dan, grade: 'correct', back: '/admin/grading/5?show=all' });
-    // stricter rules: now everything without "ARVC" is 0
-    const RULES2 = 'must: VT | ventricular tachycardia\nmust: negative concordance\nmust: ARVC\nnever: SVT';
-    r = await admin.form('/admin/questions/5', { topic: 'VT', question_text: 'Q?', answer_key: 'k', auto_rules: RULES2, source_url: '', credit: '' });
-    assert.match(decodeURIComponent(r.location), /keep their old grades until you press “Re-run auto-grading”/);
-    r = await admin.form('/admin/grading/5/autograde', {});
-    assert.match(decodeURIComponent(r.location), /0 correct \(1\), 1 incorrect \(0\), 1 left for a judge, 1 graded by hand \(unchanged\)/);
+    r = await admin.form('/admin/questions/5', { topic: 'T5', question_text: '', answer_key: 'why', credit: '', correct: '1' });
+    assert.match(decodeURIComponent(r.location), /Re-graded 2 answer\(s\): 1 correct, 1 incorrect\. 1 answer\(s\) graded by hand were kept\./);
     r = await admin.get('/admin/grading/5?show=all');
     assert.match(r.text, /A009[\s\S]*?correct \(1\)<\/span><br><span class="small muted">admin@test\.org/, 'judge grade kept');
-    r = await admin.form('/admin/grading/autograde-all?set=1', {}); assert.match(decodeURIComponent(r.location), /for 1 ECG\(s\)/);
-    r = await admin.get('/admin/export/answers.csv?set=1'); assert.match(r.text, /graded_via,auto_note/); assert.match(r.text, /,auto,/);
-    r = await admin.get('/admin/export/questions.json?set=1'); assert.ok(JSON.parse(r.text).questions.find(q => q.auto_rules === RULES2));
+    r = await admin.form('/admin/questions/5', { topic: 'T5', question_text: '', answer_key: 'why', credit: '', correct_1: '1', correct_3: '1' });
+    assert.match(decodeURIComponent(r.location), /Correct answer: 1 or 3\. Re-graded 2 answer\(s\): 2 correct, 0 incorrect/);
+    r = await admin.form('/admin/questions/5', { topic: 'T5', question_text: '', answer_key: 'why', credit: '' });
+    assert.match(decodeURIComponent(r.location), /No correct answer set — this question is graded by hand\. 2 answer\(s\) now wait for a judge/);
+    r = await admin.get('/admin'); assert.match(r.text, /1 question\(s\) have no correct answer set/);
+    r = await admin.form('/admin/questions/5', { topic: 'T5', question_text: '', answer_key: 'why', credit: '', correct: '3' });
+    r = await admin.form('/admin/grading/autograde-all?set=1', {}); assert.match(decodeURIComponent(r.location), /for 12 question\(s\)/);
+    r = await admin.get('/admin/export/answers.csv?set=1'); assert.match(r.text, /graded_via,auto_note/); assert.match(r.text, /,auto,auto: chose 3/);
+    r = await admin.get('/admin/export/questions.json?set=1'); assert.equal(JSON.parse(r.text).questions[4].correct_choices, '3');
+
+    t('results: answers per question');
+    r = await admin.get('/admin/results?set=1');
+    assert.match(r.text, /Answers per question/);
+    assert.match(r.text, /<td>05<\/td><td>T5<\/td>(?:[\s\S]*?<\/td>){2}<td class="barcell is-key">1 <span class="small muted">\(33%\)/);
+
+    t('questions: add one, delete one, renumber; answered questions cannot be deleted');
+    r = await admin.form('/admin/questions/add?set=1', {});
+    assert.match(decodeURIComponent(r.location), /Question 13 added/);
+    const newId = +/\/admin\/questions\/(\d+)/.exec(r.location)[1];
+    r = await admin.get('/admin/questions?set=1'); assert.match(r.text, /\(13\)/);
+    r = await admin.form('/admin/questions/5/delete', {}); assert.match(decodeURIComponent(r.location), /err=This question already has answers/);
+    r = await admin.form('/admin/questions/6/delete', {}); assert.match(decodeURIComponent(r.location), /Question 06 deleted/);
+    r = await admin.get(`/admin/questions/${newId}`); assert.match(r.text, /Question 12<\/h1>/, 'later questions move up one number');
+    r = await admin.get('/admin/qr?set=1');
+    assert.equal([...r.text.matchAll(/data-qr-path="\/q\/([a-z0-9]{10})"/g)].length, 12);
+    assert.ok(r.text.includes(`/q/${QA[7]}`), 'QR codes of moved questions keep working');
 
     t('participants list shows the recovery code next to the phone');
     r = await admin.get('/admin/participants?set=1&q=0899999996');

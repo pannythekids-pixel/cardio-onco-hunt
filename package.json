@@ -1,7 +1,7 @@
 {
-  "name": "ecg-qr-hunt",
+  "name": "cardio-onco-qr-hunt",
   "version": "1.0.0",
-  "description": "ECG QR Hunt — Siriraj Cardiology Essentials 2026",
+  "description": "Cardio-Onco QR Hunt — 1st HFCT Cardio-Oncology, 13 Dec 2026",
   "private": true,
   "license": "UNLICENSED",
   "engines": {
@@ -9,6 +9,6 @@
   },
   "scripts": {
     "start": "node --no-warnings --experimental-sqlite server.js",
-    "test": "node test/autograde.test.js && node --no-warnings --experimental-sqlite test/smoke.js"
+    "test": "node test/mcq.test.js && node --no-warnings --experimental-sqlite test/smoke.js"
   }
 }

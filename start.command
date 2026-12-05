@@ -1,5 +1,5 @@
 #!/bin/bash
-# Double-click this file on a Mac to start ECG QR Hunt.
+# Double-click this file on a Mac to start Cardio-Onco QR Hunt.
 cd "$(dirname "$0")"
 if ! command -v node >/dev/null 2>&1; then
   echo ""

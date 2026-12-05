@@ -1,5 +1,5 @@
 'use strict';
-// ECG QR Hunt — Siriraj Cardiology Essentials 2026
+// Cardio-Onco QR Hunt — 1st HFCT Cardio-Oncology (13 Dec 2026)
 // Start with:  npm start      (Node.js 22.5+; no npm install needed)
 const http = require('node:http');
 const os = require('node:os');
@@ -37,9 +37,9 @@ function serveStatic(req, res, p) {
   });
 }
 
-// ECG images: players fetch them by the secret link code (/ecg/<code>);
-// judges/admins may also use the question number (/ecg/3).
-function serveEcg(req, res, key) {
+// Question images: players fetch them by the secret link code (/img/<code>);
+// judges/admins may also use the question id (/img/3).
+function serveImage(req, res, key) {
   const isStaff = !!staffAuth.currentStaff(req);
   const pl = isStaff ? null : player.activePlayer(req, activeSet());
   if (!isStaff && !pl) return U.send(res, 401, 'Sign in first', 'text/plain');
@@ -48,7 +48,7 @@ function serveEcg(req, res, key) {
     q = /^\d{1,6}$/.test(key) ? one('SELECT image, image_mime FROM questions WHERE id = ?', parseInt(key, 10))
                               : one('SELECT image, image_mime FROM questions WHERE slug = ?', key);
   } else {
-    // players: by secret code only, and only ECGs of their own (running) set
+    // players: by secret code only, and only images of their own (running) set
     q = /^\d+$/.test(key) ? null : one('SELECT image, image_mime FROM questions WHERE slug = ? AND set_id = ?', key, pl.set_id);
   }
   if (!q || !q.image) return U.send(res, 404, 'No image', 'text/plain');
@@ -65,8 +65,8 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/static/')) return serveStatic(req, res, p);
     if (p === '/healthz') return U.sendJson(res, { ok: true, time: new Date().toISOString() });
     if (p === '/favicon.ico') { res.writeHead(204); return res.end(); }
-    const m = /^\/ecg\/([a-z0-9]{1,32})$/.exec(p);
-    if (m && req.method === 'GET') return serveEcg(req, res, m[1]);
+    const m = /^\/img\/([a-z0-9]{1,32})$/.exec(p);
+    if (m && req.method === 'GET') return serveImage(req, res, m[1]);
     if (p.startsWith('/admin')) {
       if ((await staffAuth.handleAuth(req, res, url)) !== false) return;
       if ((await admin.handle(req, res, url)) !== false) return;
@@ -84,7 +84,7 @@ setInterval(() => { try { U.pruneAttempts(); } catch {} }, 3600e3).unref();
 server.listen(PORT, HOST, () => {
   const lan = Object.values(os.networkInterfaces()).flat()
     .filter(i => i && i.family === 'IPv4' && !i.internal).map(i => `http://${i.address}:${PORT}`);
-  console.log('\n  ECG QR Hunt is running');
+  console.log('\n  Cardio-Onco QR Hunt is running');
   console.log(`  This computer:            http://localhost:${PORT}`);
   lan.forEach(u => console.log(`  Phones on the same Wi-Fi: ${u}`));
   console.log(`  Admin:                    http://localhost:${PORT}/admin`);
