@@ -1,0 +1,14 @@
+{
+  "name": "ecg-qr-hunt",
+  "version": "1.0.0",
+  "description": "ECG QR Hunt — Siriraj Cardiology Essentials 2026",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --no-warnings --experimental-sqlite server.js",
+    "test": "node test/autograde.test.js && node --no-warnings --experimental-sqlite test/smoke.js"
+  }
+}
